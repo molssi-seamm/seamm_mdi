@@ -6,7 +6,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>seamm_mdi.mdi_engine &#8212; SEAMM MDI 2026.11.26 documentation</title>
+    <title>seamm_mdi.mdi_engine &#8212; SEAMM MDI 2026.12.22 documentation</title>
   
   
   
@@ -25,8 +25,8 @@
   </noscript>
   
   <!-- Loaded before other Sphinx assets -->
-  <link href="../../_static/styles/theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
-<link href="../../_static/styles/pydata-sphinx-theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
+  <link href="../../_static/styles/theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
+<link href="../../_static/styles/pydata-sphinx-theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
 
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
     <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
@@ -34,12 +34,12 @@
     <link rel="stylesheet" type="text/css" href="../../_static/css/custom.css?v=c224919a" />
   
   <!-- So that users can add custom icons -->
-  <script defer src="../../_static/scripts/fontawesome.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../_static/scripts/fontawesome.js?digest=635c5482e65e7b04ff08"></script>
   <!-- Pre-loaded scripts that we'll load fully later -->
-  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
-<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
+  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
+<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="../../_static/documentation_options.js?v=e5385ca6"></script>
+    <script src="../../_static/documentation_options.js?v=2e03022f"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -52,7 +52,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="2026.11.26" />
+  <meta name="docsearch:version" content="2026.12.22" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -598,6 +598,47 @@
     <span class="k">return</span> <span class="n">found</span>
 
 
+<div class="viewcode-block" id="nodelay_wanted">
+<a class="viewcode-back" href="../../api/seamm_mdi.html#seamm_mdi.mdi_engine.nodelay_wanted">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">nodelay_wanted</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""Whether to set TCP_NODELAY on MDI's connections: yes, unless the environment</span>
+<span class="sd">    variable ``SEAMM_MDI_NODELAY`` is 0, no, false or off (for comparisons)."""</span>
+    <span class="n">value</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"SEAMM_MDI_NODELAY"</span><span class="p">,</span> <span class="s2">"1"</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">value</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"0"</span><span class="p">,</span> <span class="s2">"no"</span><span class="p">,</span> <span class="s2">"false"</span><span class="p">,</span> <span class="s2">"off"</span><span class="p">)</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_set_nodelay</span><span class="p">(</span><span class="n">fds</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Set TCP_NODELAY on the TCP sockets among the descriptors ``fds``.</span>
+
+<span class="sd">    MDI writes each message as a header and then a body, and sets no TCP_NODELAY,</span>
+<span class="sd">    so the body waits until the header is acknowledged, which the other side</span>
+<span class="sd">    delays by up to ~40 ms (Nagle's algorithm and delayed ACKs). On Linux a</span>
+<span class="sd">    command and its reply cost ~82 ms that way (ARC Owl, 2026-12-21: a ``&lt;ENERGY``</span>
+<span class="sd">    round trip with a tblite engine; macOS shows a few ms), far more than a fast</span>
+<span class="sd">    engine's own work. Both ends need it: the engines set it on their side too.</span>
+<span class="sd">    Other descriptors are left alone. Returns the number of sockets set.</span>
+<span class="sd">    """</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">for</span> <span class="n">fd</span> <span class="ow">in</span> <span class="n">fds</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">s</span> <span class="o">=</span> <span class="n">socket</span><span class="o">.</span><span class="n">socket</span><span class="p">(</span><span class="n">fileno</span><span class="o">=</span><span class="n">fd</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">if</span> <span class="p">(</span>
+                <span class="n">s</span><span class="o">.</span><span class="n">family</span> <span class="ow">in</span> <span class="p">(</span><span class="n">socket</span><span class="o">.</span><span class="n">AF_INET</span><span class="p">,</span> <span class="n">socket</span><span class="o">.</span><span class="n">AF_INET6</span><span class="p">)</span>
+                <span class="ow">and</span> <span class="n">s</span><span class="o">.</span><span class="n">type</span> <span class="o">==</span> <span class="n">socket</span><span class="o">.</span><span class="n">SOCK_STREAM</span>
+            <span class="p">):</span>
+                <span class="n">s</span><span class="o">.</span><span class="n">setsockopt</span><span class="p">(</span><span class="n">socket</span><span class="o">.</span><span class="n">IPPROTO_TCP</span><span class="p">,</span> <span class="n">socket</span><span class="o">.</span><span class="n">TCP_NODELAY</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+                <span class="n">n</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+            <span class="k">pass</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="n">s</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span>  <span class="c1"># leave the descriptor open</span>
+    <span class="k">return</span> <span class="n">n</span>
+
+
 <span class="c1"># --------------------------------------------------------------------------- #</span>
 <span class="c1"># The process's MDI listener</span>
 <span class="c1">#</span>
@@ -820,6 +861,10 @@
                 <span class="k">raise</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_fds</span> <span class="o">=</span> <span class="n">_connections_on_port</span><span class="p">(</span><span class="n">port</span><span class="p">)</span> <span class="o">-</span> <span class="n">before</span>
             <span class="n">_LIVE</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fds</span> <span class="ow">and</span> <span class="n">nodelay_wanted</span><span class="p">():</span>
+            <span class="n">n</span> <span class="o">=</span> <span class="n">_set_nodelay</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_fds</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="sa">f</span><span class="s2">"TCP_NODELAY on </span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2"> MDI connection(s)"</span><span class="p">)</span>
 
         <span class="c1"># Fixed topology for the session.</span>
         <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_Send_Command</span><span class="p">(</span><span class="s2">"&gt;NATOMS"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_comm</span><span class="p">)</span>
@@ -1137,6 +1182,71 @@
         <span class="k">if</span> <span class="n">units</span> <span class="o">!=</span> <span class="n">_MDI_HESSIAN</span><span class="p">:</span>
             <span class="n">hessian</span> <span class="o">=</span> <span class="n">Q_</span><span class="p">(</span><span class="n">hessian</span><span class="p">,</span> <span class="n">_MDI_HESSIAN</span><span class="p">)</span><span class="o">.</span><span class="n">m_as</span><span class="p">(</span><span class="n">units</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">hessian</span></div>
+
+
+<div class="viewcode-block" id="MDIEngine.fd_hessian">
+<a class="viewcode-back" href="../../api/seamm_mdi.html#seamm_mdi.mdi_engine.MDIEngine.fd_hessian">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">fd_hessian</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">delta</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">units</span><span class="o">=</span><span class="n">_MDI_HESSIAN</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""The engine's own finite-difference Hessian of its gradient, as a</span>
+<span class="sd">        (3n, 3n) array in ``units`` (default hartree/bohr^2), via the custom</span>
+<span class="sd">        ``&lt;FD_HESSIAN`` command (the tblite engine first, xtb_step 2026-12-21).</span>
+
+<span class="sd">        The engine takes central differences of its gradient at the current</span>
+<span class="sd">        coordinates, every displaced point's SCF started from the reference</span>
+<span class="sd">        structure's, and leaves itself at the reference: one command instead of</span>
+<span class="sd">        two or three per point over MDI (2 x 3n points), whose round trips cost</span>
+<span class="sd">        more than a cheap engine's gradients (Design 2026-12-21). It is a</span>
+<span class="sd">        numerical Hessian: ``&lt;HESSIAN`` stays for analytic ones (:meth:`hessian`).</span>
+<span class="sd">        A point whose SCF did not converge gives NaN in its column, and NaN as its</span>
+<span class="sd">        energy in :meth:`fd_energies`.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        delta : float, optional</span>
+<span class="sd">            The displacement, bohr (``&gt;FD_DELTA``); the engine's default (0.01)</span>
+<span class="sd">            if not given.</span>
+<span class="sd">        units : str</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        NotImplementedError</span>
+<span class="sd">            If the engine has no ``&lt;FD_HESSIAN``: finite-difference :meth:`forces`</span>
+<span class="sd">            instead.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">supports</span><span class="p">(</span><span class="s2">"&lt;FD_HESSIAN"</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span>
+                <span class="s2">"This MDI engine does not give its own finite-difference Hessian "</span>
+                <span class="s2">"(&lt;FD_HESSIAN)."</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="n">delta</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_Send_Command</span><span class="p">(</span><span class="s2">"&gt;FD_DELTA"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_comm</span><span class="p">)</span>
+            <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_Send</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">delta</span><span class="p">),</span> <span class="mi">1</span><span class="p">,</span> <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_DOUBLE</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_comm</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">n_hessian_calls</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="n">n</span> <span class="o">=</span> <span class="mi">3</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_natoms</span>
+        <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_Send_Command</span><span class="p">(</span><span class="s2">"&lt;FD_HESSIAN"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_comm</span><span class="p">)</span>
+        <span class="n">raw</span> <span class="o">=</span> <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_Recv</span><span class="p">(</span><span class="n">n</span> <span class="o">*</span> <span class="n">n</span><span class="p">,</span> <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_DOUBLE</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_comm</span><span class="p">)</span>
+        <span class="n">hessian</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">raw</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">units</span> <span class="o">!=</span> <span class="n">_MDI_HESSIAN</span><span class="p">:</span>
+            <span class="n">hessian</span> <span class="o">=</span> <span class="n">Q_</span><span class="p">(</span><span class="n">hessian</span><span class="p">,</span> <span class="n">_MDI_HESSIAN</span><span class="p">)</span><span class="o">.</span><span class="n">m_as</span><span class="p">(</span><span class="n">units</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">hessian</span></div>
+
+
+<div class="viewcode-block" id="MDIEngine.fd_energies">
+<a class="viewcode-back" href="../../api/seamm_mdi.html#seamm_mdi.mdi_engine.MDIEngine.fd_energies">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">fd_energies</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">units</span><span class="o">=</span><span class="n">_MDI_ENERGY</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""The energies of the displaced points of the engine's last</span>
+<span class="sd">        :meth:`fd_hessian`, (2 x 3n,) in ``units`` (default hartree), in the order</span>
+<span class="sd">        (coordinate j, +delta), (j, -delta); NaN for a point whose SCF did not</span>
+<span class="sd">        converge. None if the engine does not give them (``&lt;FD_ENERGIES``)."""</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">supports</span><span class="p">(</span><span class="s2">"&lt;FD_ENERGIES"</span><span class="p">):</span>
+            <span class="k">return</span> <span class="kc">None</span>
+        <span class="n">n</span> <span class="o">=</span> <span class="mi">6</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_natoms</span>
+        <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_Send_Command</span><span class="p">(</span><span class="s2">"&lt;FD_ENERGIES"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_comm</span><span class="p">)</span>
+        <span class="n">raw</span> <span class="o">=</span> <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_Recv</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">mdi</span><span class="o">.</span><span class="n">MDI_DOUBLE</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_comm</span><span class="p">)</span>
+        <span class="n">energies</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">raw</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">units</span> <span class="o">!=</span> <span class="n">_MDI_ENERGY</span><span class="p">:</span>
+            <span class="n">energies</span> <span class="o">=</span> <span class="n">Q_</span><span class="p">(</span><span class="n">energies</span><span class="p">,</span> <span class="n">_MDI_ENERGY</span><span class="p">)</span><span class="o">.</span><span class="n">m_as</span><span class="p">(</span><span class="n">units</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">energies</span></div>
 </div>
 
 </pre></div>
@@ -1168,8 +1278,8 @@
   </div>
   
   <!-- Scripts loaded after <body> so the DOM is not blocked -->
-  <script defer src="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8"></script>
-<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08"></script>
+<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08"></script>
 
   <footer class="bd-footer">
 <div class="bd-footer__inner bd-page-width">
@@ -1181,7 +1291,7 @@
         <div class="footer-item">
 <p class="theme-version">
   <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
-  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.24.0.
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.25.0.
 </p></div>
       
     </div>
