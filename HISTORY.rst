@@ -2,6 +2,17 @@
 History
 =======
 
+2026.12.22 -- An engine's own finite-difference Hessian; TCP_NODELAY
+    * MDIEngine.fd_hessian() asks an engine that has the custom <FD_HESSIAN command for
+      a whole central-difference Hessian in one command (>FD_DELTA sets the step), and
+      fd_energies() for the energies of its displaced points. Over MDI each point cost
+      a set of commands and replies; xTB's tblite engine now does them itself.
+    * MDIEngine sets TCP_NODELAY on each engine's connection. MDI writes each message
+      as a header and then a body and sets no TCP_NODELAY, so on Linux every command
+      and its reply waited ~82 ms for delayed acknowledgements. With the engines
+      setting it on their end too, a round trip takes 0.04 ms (ARC Owl). Setting
+      SEAMM_MDI_NODELAY=0 turns it off.
+
 2026.11.26 -- The reference guess and a tight SCF for finite differences
     * MDIEngine.save_guess() and restore_guess() keep the orbitals of the engine's last
       SCF and start a later SCF from them (custom SAVE_GUESS / RESTORE_GUESS; ORCA's
