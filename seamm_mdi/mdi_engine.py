@@ -637,3 +637,62 @@ class MDIEngine:
         if units != _MDI_HESSIAN:
             hessian = Q_(hessian, _MDI_HESSIAN).m_as(units)
         return hessian
+
+    def fd_hessian(self, delta=None, units=_MDI_HESSIAN):
+        """The engine's own finite-difference Hessian of its gradient, as a
+        (3n, 3n) array in ``units`` (default hartree/bohr^2), via the custom
+        ``<FD_HESSIAN`` command (the tblite engine first, xtb_step 2026-12-21).
+
+        The engine takes central differences of its gradient at the current
+        coordinates, every displaced point's SCF started from the reference
+        structure's, and leaves itself at the reference: one command instead of
+        two or three per point over MDI (2 x 3n points), whose round trips cost
+        more than a cheap engine's gradients (Design 2026-12-21). It is a
+        numerical Hessian: ``<HESSIAN`` stays for analytic ones (:meth:`hessian`).
+        A point whose SCF did not converge gives NaN in its column, and NaN as its
+        energy in :meth:`fd_energies`.
+
+        Parameters
+        ----------
+        delta : float, optional
+            The displacement, bohr (``>FD_DELTA``); the engine's default (0.01)
+            if not given.
+        units : str
+
+        Raises
+        ------
+        NotImplementedError
+            If the engine has no ``<FD_HESSIAN``: finite-difference :meth:`forces`
+            instead.
+        """
+        if not self.supports("<FD_HESSIAN"):
+            raise NotImplementedError(
+                "This MDI engine does not give its own finite-difference Hessian "
+                "(<FD_HESSIAN)."
+            )
+        if delta is not None:
+            mdi.MDI_Send_Command(">FD_DELTA", self._comm)
+            mdi.MDI_Send(float(delta), 1, mdi.MDI_DOUBLE, self._comm)
+        self.n_hessian_calls += 1
+        n = 3 * self._natoms
+        mdi.MDI_Send_Command("<FD_HESSIAN", self._comm)
+        raw = mdi.MDI_Recv(n * n, mdi.MDI_DOUBLE, self._comm)
+        hessian = np.asarray(raw, dtype=float).reshape(n, n)
+        if units != _MDI_HESSIAN:
+            hessian = Q_(hessian, _MDI_HESSIAN).m_as(units)
+        return hessian
+
+    def fd_energies(self, units=_MDI_ENERGY):
+        """The energies of the displaced points of the engine's last
+        :meth:`fd_hessian`, (2 x 3n,) in ``units`` (default hartree), in the order
+        (coordinate j, +delta), (j, -delta); NaN for a point whose SCF did not
+        converge. None if the engine does not give them (``<FD_ENERGIES``)."""
+        if not self.supports("<FD_ENERGIES"):
+            return None
+        n = 6 * self._natoms
+        mdi.MDI_Send_Command("<FD_ENERGIES", self._comm)
+        raw = mdi.MDI_Recv(n, mdi.MDI_DOUBLE, self._comm)
+        energies = np.asarray(raw, dtype=float).reshape(-1)
+        if units != _MDI_ENERGY:
+            energies = Q_(energies, _MDI_ENERGY).m_as(units)
+        return energies

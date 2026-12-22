@@ -434,3 +434,34 @@ def test_guess_commands_are_optional(engine):
     assert engine.save_guess() is False
     assert engine.restore_guess() is False
     assert engine.tight_scf() is False
+
+
+def test_fd_hessian_without_the_command(engine):
+    """An engine without <FD_HESSIAN raises NotImplementedError; no energies."""
+    engine.set_coordinates(np.zeros((3, 3)), units="bohr")
+    with pytest.raises(NotImplementedError):
+        engine.fd_hessian()
+    assert engine.fd_energies() is None
+
+
+def test_fd_hessian_from_engine():
+    """The engine's own finite-difference Hessian, its displacement and the
+    energies of its points, with units converted."""
+
+    def argv(hostname, port):
+        return _build_argv(hostname, port) + ["--fd-hessian"]
+
+    with MDIEngine(argv, elements=[8, 1, 1], timeout=30.0) as eng:
+        assert eng.supports("<FD_HESSIAN")
+        eng.set_coordinates(np.ones((3, 3)), units="bohr")
+        hessian = eng.fd_hessian()
+        assert hessian.shape == (9, 9)
+        assert np.allclose(hessian, 0.01 * np.eye(9))  # the engine's default delta
+        hessian = eng.fd_hessian(delta=0.005, units="kcal/mol/Å^2")
+        factor = Q_(1.0, "hartree/bohr^2").m_as("kcal/mol/Å^2")
+        assert np.allclose(hessian, 0.005 * factor * np.eye(9))
+        energies = eng.fd_energies()
+        assert energies.shape == (18,)
+        assert np.allclose(energies[0::2], 9.005)
+        assert np.allclose(energies[1::2], 8.995)
+        assert eng.n_hessian_calls == 2
