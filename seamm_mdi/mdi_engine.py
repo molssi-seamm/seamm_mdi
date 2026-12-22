@@ -147,6 +147,44 @@ def _connections_on_port(port):
     return found
 
 
+def nodelay_wanted():
+    """Whether to set TCP_NODELAY on MDI's connections: yes, unless the environment
+    variable ``SEAMM_MDI_NODELAY`` is 0, no, false or off (for comparisons)."""
+    value = os.environ.get("SEAMM_MDI_NODELAY", "1").strip().lower()
+    return value not in ("0", "no", "false", "off")
+
+
+def _set_nodelay(fds):
+    """Set TCP_NODELAY on the TCP sockets among the descriptors ``fds``.
+
+    MDI writes each message as a header and then a body, and sets no TCP_NODELAY,
+    so the body waits until the header is acknowledged, which the other side
+    delays by up to ~40 ms (Nagle's algorithm and delayed ACKs). On Linux a
+    command and its reply cost ~82 ms that way (ARC Owl, 2026-12-21: a ``<ENERGY``
+    round trip with a tblite engine; macOS shows a few ms), far more than a fast
+    engine's own work. Both ends need it: the engines set it on their side too.
+    Other descriptors are left alone. Returns the number of sockets set.
+    """
+    n = 0
+    for fd in fds:
+        try:
+            s = socket.socket(fileno=fd)
+        except OSError:
+            continue
+        try:
+            if (
+                s.family in (socket.AF_INET, socket.AF_INET6)
+                and s.type == socket.SOCK_STREAM
+            ):
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                n += 1
+        except OSError:
+            pass
+        finally:
+            s.detach()  # leave the descriptor open
+    return n
+
+
 # --------------------------------------------------------------------------- #
 # The process's MDI listener
 #
@@ -358,6 +396,10 @@ class MDIEngine:
                 raise
             self._fds = _connections_on_port(port) - before
             _LIVE.add(self)
+
+        if self._fds and nodelay_wanted():
+            n = _set_nodelay(self._fds)
+            self.logger.debug(f"TCP_NODELAY on {n} MDI connection(s)")
 
         # Fixed topology for the session.
         mdi.MDI_Send_Command(">NATOMS", self._comm)
@@ -637,3 +679,62 @@ class MDIEngine:
         if units != _MDI_HESSIAN:
             hessian = Q_(hessian, _MDI_HESSIAN).m_as(units)
         return hessian
+
+    def fd_hessian(self, delta=None, units=_MDI_HESSIAN):
+        """The engine's own finite-difference Hessian of its gradient, as a
+        (3n, 3n) array in ``units`` (default hartree/bohr^2), via the custom
+        ``<FD_HESSIAN`` command (the tblite engine first, xtb_step 2026-12-21).
+
+        The engine takes central differences of its gradient at the current
+        coordinates, every displaced point's SCF started from the reference
+        structure's, and leaves itself at the reference: one command instead of
+        two or three per point over MDI (2 x 3n points), whose round trips cost
+        more than a cheap engine's gradients (Design 2026-12-21). It is a
+        numerical Hessian: ``<HESSIAN`` stays for analytic ones (:meth:`hessian`).
+        A point whose SCF did not converge gives NaN in its column, and NaN as its
+        energy in :meth:`fd_energies`.
+
+        Parameters
+        ----------
+        delta : float, optional
+            The displacement, bohr (``>FD_DELTA``); the engine's default (0.01)
+            if not given.
+        units : str
+
+        Raises
+        ------
+        NotImplementedError
+            If the engine has no ``<FD_HESSIAN``: finite-difference :meth:`forces`
+            instead.
+        """
+        if not self.supports("<FD_HESSIAN"):
+            raise NotImplementedError(
+                "This MDI engine does not give its own finite-difference Hessian "
+                "(<FD_HESSIAN)."
+            )
+        if delta is not None:
+            mdi.MDI_Send_Command(">FD_DELTA", self._comm)
+            mdi.MDI_Send(float(delta), 1, mdi.MDI_DOUBLE, self._comm)
+        self.n_hessian_calls += 1
+        n = 3 * self._natoms
+        mdi.MDI_Send_Command("<FD_HESSIAN", self._comm)
+        raw = mdi.MDI_Recv(n * n, mdi.MDI_DOUBLE, self._comm)
+        hessian = np.asarray(raw, dtype=float).reshape(n, n)
+        if units != _MDI_HESSIAN:
+            hessian = Q_(hessian, _MDI_HESSIAN).m_as(units)
+        return hessian
+
+    def fd_energies(self, units=_MDI_ENERGY):
+        """The energies of the displaced points of the engine's last
+        :meth:`fd_hessian`, (2 x 3n,) in ``units`` (default hartree), in the order
+        (coordinate j, +delta), (j, -delta); NaN for a point whose SCF did not
+        converge. None if the engine does not give them (``<FD_ENERGIES``)."""
+        if not self.supports("<FD_ENERGIES"):
+            return None
+        n = 6 * self._natoms
+        mdi.MDI_Send_Command("<FD_ENERGIES", self._comm)
+        raw = mdi.MDI_Recv(n, mdi.MDI_DOUBLE, self._comm)
+        energies = np.asarray(raw, dtype=float).reshape(-1)
+        if units != _MDI_ENERGY:
+            energies = Q_(energies, _MDI_ENERGY).m_as(units)
+        return energies

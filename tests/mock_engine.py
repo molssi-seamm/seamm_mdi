@@ -33,6 +33,9 @@ def main():
     # SAVE_GUESS / RESTORE_GUESS / TIGHT_SCF / NORMAL_SCF; their effect shows in
     # the energy: +1000 while tight, +10 per RESTORE_GUESS since the last SAVE_GUESS
     parser.add_argument("--guess", action="store_true")
+    # <FD_HESSIAN / >FD_DELTA / <FD_ENERGIES: the Hessian is delta times the
+    # identity, the energies the coordinates' sum plus the displacement
+    parser.add_argument("--fd-hessian", action="store_true")
     args = parser.parse_args()
 
     mdi.MDI_Init(args.mdi)
@@ -61,8 +64,12 @@ def main():
     if args.guess:
         for command in ("SAVE_GUESS", "RESTORE_GUESS", "TIGHT_SCF", "NORMAL_SCF"):
             mdi.MDI_Register_command("@DEFAULT", command)
+    if args.fd_hessian:
+        for command in (">FD_DELTA", "<FD_HESSIAN", "<FD_ENERGIES"):
+            mdi.MDI_Register_command("@DEFAULT", command)
     tight = False
     restores = 0
+    delta = 0.01
     records = {"energy": None, "hessian": None}
 
     natoms = 0
@@ -118,6 +125,17 @@ def main():
             restores += 1
         elif command in ("TIGHT_SCF", "NORMAL_SCF"):
             tight = command == "TIGHT_SCF"
+        elif command == ">FD_DELTA":
+            delta = float(np.asarray(mdi.MDI_Recv(1, mdi.MDI_DOUBLE, comm)).flat[0])
+        elif command == "<FD_HESSIAN":
+            hessian = delta * np.eye(3 * natoms)
+            mdi.MDI_Send(hessian.ravel().tolist(), 9 * natoms**2, mdi.MDI_DOUBLE, comm)
+        elif command == "<FD_ENERGIES":
+            base = float(coords.sum())
+            values = [
+                base + sign * delta for _ in range(3 * natoms) for sign in (1, -1)
+            ]
+            mdi.MDI_Send(values, 6 * natoms, mdi.MDI_DOUBLE, comm)
         elif command == "EXIT":
             break
 
