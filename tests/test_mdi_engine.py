@@ -465,3 +465,58 @@ def test_fd_hessian_from_engine():
         assert np.allclose(energies[0::2], 9.005)
         assert np.allclose(energies[1::2], 8.995)
         assert eng.n_hessian_calls == 2
+
+
+def _nodelay(fd):
+    """Whether TCP_NODELAY is set on the socket ``fd``."""
+    import socket
+
+    s = socket.socket(fileno=fd)
+    try:
+        return s.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY) != 0
+    finally:
+        s.detach()
+
+
+def test_set_nodelay_only_on_tcp_sockets():
+    """TCP_NODELAY is set on TCP sockets; other descriptors are left alone."""
+    import socket
+
+    from seamm_mdi.mdi_engine import _set_nodelay
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    client = socket.create_connection(listener.getsockname())
+    server, _ = listener.accept()
+    unix_a, unix_b = socket.socketpair()
+    read_fd, write_fd = os.pipe()
+    try:
+        fds = [client.fileno(), server.fileno(), unix_a.fileno(), read_fd, 12345]
+        assert _set_nodelay(fds) == 2
+        assert _nodelay(client.fileno()) and _nodelay(server.fileno())
+        # Still open and usable
+        client.sendall(b"x")
+        assert server.recv(1) == b"x"
+        os.write(write_fd, b"y")
+        assert os.read(read_fd, 1) == b"y"
+    finally:
+        for s in (listener, client, server, unix_a, unix_b):
+            s.close()
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+@pytest.mark.parametrize("value, expected", [(None, True), ("0", False)])
+def test_engine_connection_nodelay(monkeypatch, value, expected):
+    """The driver's end of each engine's connection has TCP_NODELAY, unless
+    SEAMM_MDI_NODELAY is 0."""
+    if value is None:
+        monkeypatch.delenv("SEAMM_MDI_NODELAY", raising=False)
+    else:
+        monkeypatch.setenv("SEAMM_MDI_NODELAY", value)
+    with MDIEngine(_build_argv, elements=[8, 1, 1], timeout=30.0) as eng:
+        assert eng._fds
+        assert all(_nodelay(fd) == expected for fd in eng._fds)
+        eng.set_coordinates(np.eye(3), units="bohr")
+        eng.energy()

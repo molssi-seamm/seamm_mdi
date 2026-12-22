@@ -147,6 +147,44 @@ def _connections_on_port(port):
     return found
 
 
+def nodelay_wanted():
+    """Whether to set TCP_NODELAY on MDI's connections: yes, unless the environment
+    variable ``SEAMM_MDI_NODELAY`` is 0, no, false or off (for comparisons)."""
+    value = os.environ.get("SEAMM_MDI_NODELAY", "1").strip().lower()
+    return value not in ("0", "no", "false", "off")
+
+
+def _set_nodelay(fds):
+    """Set TCP_NODELAY on the TCP sockets among the descriptors ``fds``.
+
+    MDI writes each message as a header and then a body, and sets no TCP_NODELAY,
+    so the body waits until the header is acknowledged, which the other side
+    delays by up to ~40 ms (Nagle's algorithm and delayed ACKs). On Linux a
+    command and its reply cost ~82 ms that way (ARC Owl, 2026-12-21: a ``<ENERGY``
+    round trip with a tblite engine; macOS shows a few ms), far more than a fast
+    engine's own work. Both ends need it: the engines set it on their side too.
+    Other descriptors are left alone. Returns the number of sockets set.
+    """
+    n = 0
+    for fd in fds:
+        try:
+            s = socket.socket(fileno=fd)
+        except OSError:
+            continue
+        try:
+            if (
+                s.family in (socket.AF_INET, socket.AF_INET6)
+                and s.type == socket.SOCK_STREAM
+            ):
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                n += 1
+        except OSError:
+            pass
+        finally:
+            s.detach()  # leave the descriptor open
+    return n
+
+
 # --------------------------------------------------------------------------- #
 # The process's MDI listener
 #
@@ -358,6 +396,10 @@ class MDIEngine:
                 raise
             self._fds = _connections_on_port(port) - before
             _LIVE.add(self)
+
+        if self._fds and nodelay_wanted():
+            n = _set_nodelay(self._fds)
+            self.logger.debug(f"TCP_NODELAY on {n} MDI connection(s)")
 
         # Fixed topology for the session.
         mdi.MDI_Send_Command(">NATOMS", self._comm)
